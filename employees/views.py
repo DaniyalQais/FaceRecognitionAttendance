@@ -1,3 +1,10 @@
-from django.shortcuts import render
+# api/views.py
 
-# Create your views here.
+from rest_framework import viewsets
+from .models import EmployeeProfile
+from .serializers import EmployeeRegisterSerializer
+
+class EmployeeViewSet(viewsets.ModelViewSet):
+    queryset = EmployeeProfile.objects.all()
+    serializer_class = EmployeeRegisterSerializer
+

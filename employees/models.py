@@ -1,5 +1,6 @@
 from django.db import models
 from django.utils import timezone
+from django.contrib.auth.models import User
 
 class Employee(models.Model):
     name = models.CharField(max_length=100)
@@ -27,3 +28,11 @@ class AttendanceRecord(models.Model):
 
     def __str__(self):
         return f"{self.employee.name} — {self.status} @ {self.timestamp.strftime('%Y-%m-%d %H:%M')}"
+
+class EmployeeProfile(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    face_encoding = models.BinaryField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.user.username

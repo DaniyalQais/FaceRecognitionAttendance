@@ -55,6 +55,23 @@
             display: block;
         }
         
+        /* Live name overlay on top of video */
+        .overlay-name {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            z-index: 2;
+            background: rgba(0, 0, 0, 0.6);
+            color: #fff;
+            padding: 8px 12px;
+            border-radius: 8px;
+            font-weight: 700;
+            letter-spacing: 0.3px;
+            border: 1px solid rgba(255,255,255,0.2);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+            backdrop-filter: blur(2px);
+        }
+        
         .status {
             text-align: center;
             padding: 15px;
@@ -155,7 +172,13 @@
         }
         
         canvas {
-            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: block; /* keep visible to enable future drawings */
+            pointer-events: none; /* allow clicks to pass to buttons if any */
         }
     </style>
 </head>
@@ -166,6 +189,7 @@
         <div class="camera-container">
             <video id="video" autoplay playsinline></video>
             <canvas id="canvas"></canvas>
+            <div id="overlay" class="overlay-name" style="display:none;"></div>
         </div>
         
         <div id="status" class="status waiting">
@@ -189,6 +213,8 @@
             <p>• Make sure your face is clearly visible in the camera</p>
             <p>• The system will recognize faces from your database</p>
             <p>• Click "Stop" to stop the recognition</p>
+            <p>The canvas is now visible and positioned over the video, ready for future additions (e.g., drawing face boxes).</p>
+            <p>If you want bounding boxes with names anchored to each face, I can extend the backend to also return face locations and draw them on the canvas.</p>
         </div>
     </div>
 
@@ -292,6 +318,7 @@
             
             // Draw current video frame to canvas
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            // Clear previous drawings (boxes/labels) overlaying the frame by redrawing the frame each tick
             
             // Convert canvas to blob
             canvas.toBlob(async (blob) => {
@@ -313,9 +340,19 @@
                         if (data.recognized && data.recognized.length > 0) {
                             const names = data.recognized.filter(n => n !== 'Unknown');
                             if (names.length > 0) {
-                                updateStatus(`✅ Recognized: ${names.join(', ')}`, 'success');
+                                // If faces array has emotions, enrich display text with first face emotion
+                                let overlayText = names.join(', ');
+                                if (Array.isArray(data.faces) && data.faces.length > 0) {
+                                    const firstKnown = data.faces.find(f => f.name && f.name !== 'Unknown');
+                                    if (firstKnown && firstKnown.emotion) {
+                                        overlayText = `${firstKnown.name} (${firstKnown.emotion})`;
+                                    }
+                                }
+                                updateStatus(`✅ Recognized: ${overlayText}`, 'success');
+                                showOverlay(overlayText);
                             } else {
                                 updateStatus(`Face detected but not recognized (${data.faces_detected} face(s) found)`, 'recognizing');
+                                hideOverlay();
                             }
                         } else {
                             if (data.faces_detected === 0) {
@@ -323,16 +360,67 @@
                             } else {
                                 updateStatus(`Face detected but not in database`, 'recognizing');
                             }
+                            hideOverlay();
+                        }
+                        // Draw boxes and labels if provided
+                        try {
+                            if (Array.isArray(data.faces)) {
+                                // Redraw the frame to ensure clean overlay
+                                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                                data.faces.forEach(face => {
+                                    if (!face.box) return;
+                                    const b = face.box;
+                                    const x = b.left;
+                                    const y = b.top;
+                                    const w = b.right - b.left;
+                                    const h = b.bottom - b.top;
+                                    // Box
+                                    ctx.strokeStyle = '#00e676';
+                                    ctx.lineWidth = 2;
+                                    ctx.strokeRect(x, y, w, h);
+                                    // Label: name + emotion
+                                    let label = face.name || 'Unknown';
+                                    if (face.emotion) {
+                                        label += ` (${face.emotion})`;
+                                    }
+                                    ctx.font = '16px Segoe UI, sans-serif';
+                                    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+                                    const textWidth = ctx.measureText(label).width;
+                                    const pad = 6;
+                                    ctx.fillRect(x, Math.max(0, y - 22), textWidth + pad * 2, 22);
+                                    ctx.fillStyle = '#fff';
+                                    ctx.fillText(label, x + pad, Math.max(14, y - 8));
+                                });
+                            }
+                        } catch (drawErr) {
+                            console.error('Drawing error:', drawErr);
                         }
                     } else {
                         updateStatus(`Error: ${data.error || 'Recognition failed'}`, 'error');
                         console.error('Recognition error:', data);
+                        hideOverlay();
                     }
                 } catch (error) {
                     console.error('Recognition error:', error);
                     updateStatus('Error sending frame for recognition: ' + error.message, 'error');
+                    hideOverlay();
                 }
             }, 'image/jpeg', 0.8);
+        }
+
+        // Overlay helpers
+        function showOverlay(names) {
+            const overlay = document.getElementById('overlay');
+            if (!overlay) return;
+            overlay.textContent = Array.isArray(names) ? names.join(', ') : String(names);
+            overlay.style.display = 'block';
+        }
+
+        function hideOverlay() {
+            const overlay = document.getElementById('overlay');
+            if (!overlay) return;
+            overlay.style.display = 'none';
+            overlay.textContent = '';
         }
         
         // Get CSRF token from cookies

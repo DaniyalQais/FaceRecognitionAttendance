@@ -18,6 +18,11 @@ import tempfile
 from PIL import Image as PILImage
 import dlib
 try:
+    from deepface import DeepFace  # optional, for emotion detection
+    _deepface_available = True
+except Exception:
+    _deepface_available = False
+try:
     import face_recognition_models
     face_recognition_model = face_recognition_models.face_recognition_model_location()
     pose_predictor_68_point = face_recognition_models.pose_predictor_model_location()
@@ -435,13 +440,51 @@ def recognize_face(request):
                 'message': 'No face detected in the image'
             })
         
+        # DeepFace per-face emotions aligned to face_locations by index
+        deepface_emotions = []
+        if _deepface_available and face_locations:
+            try:
+                # Analyze each detected face crop
+                for (top, right, bottom, left) in face_locations:
+                    # Clip to image bounds
+                    h, w = image.shape[:2]
+                    t = max(0, int(top)); r = min(w - 1, int(right)); b = min(h - 1, int(bottom)); l = max(0, int(left))
+                    if b <= t or r <= l:
+                        deepface_emotions.append(None)
+                        continue
+                    face_img = image[t:b, l:r]
+                    # Optionally resize to ~224 for speed
+                    try:
+                        face_img_resized = cv2.resize(face_img, (224, 224))
+                    except Exception:
+                        face_img_resized = face_img
+                    try:
+                        result = DeepFace.analyze(face_img_resized, actions=['emotion'], enforce_detection=False)
+                        # DeepFace may return dict or list depending on version
+                        if isinstance(result, list) and result:
+                            result = result[0]
+                        emotion = None
+                        if isinstance(result, dict):
+                            # dominant could be under 'dominant_emotion'
+                            emotion = result.get('dominant_emotion')
+                            if not emotion:
+                                emos = result.get('emotion') or result.get('emotions')
+                                if isinstance(emos, dict) and emos:
+                                    emotion = max(emos, key=emos.get)
+                        deepface_emotions.append(emotion)
+                    except Exception:
+                        deepface_emotions.append(None)
+            except Exception:
+                deepface_emotions = [None] * len(face_locations)
+
         # Get encodings for detected faces
         face_encodings = face_recognition.face_encodings(image, face_locations)
-        
+
         recognized_faces = []
         logged_names = set()  # Track names we've already logged to avoid duplicate logs for the same recognition
-        
-        for face_encoding in face_encodings:
+        faces_payload = []
+
+        for idx, face_encoding in enumerate(face_encodings):
             # Try with different tolerance levels for better matching
             name = 'Unknown'
             best_match = None
@@ -484,12 +527,29 @@ def recognize_face(request):
                 print(f"Face not recognized - closest match: {known_names[best_match_index]} (distance: {best_distance:.3f}, threshold: 0.7)")
             
             recognized_faces.append(name)
+            # Prepare face payload with box and emotion
+            box = None
+            if idx < len(face_locations):
+                (top, right, bottom, left) = face_locations[idx]
+                box = {
+                    'top': int(top), 'right': int(right), 'bottom': int(bottom), 'left': int(left)
+                }
+            # Select emotion strictly from DeepFace results
+            emotion = deepface_emotions[idx] if idx < len(deepface_emotions) else None
+
+            faces_payload.append({
+                'name': name,
+                'distance': float(best_distance),
+                'box': box,
+                'emotion': emotion
+            })
         
         return JsonResponse({
             'recognized': recognized_faces,
             'faces_detected': len(face_locations),
             'known_faces_loaded': len(known_names),
-            'attendance_logged': len(logged_names)
+            'attendance_logged': len(logged_names),
+            'faces': faces_payload
         })
         
     except Exception as e:

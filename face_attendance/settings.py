@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     'api',                 # API app
     'attendance',
     'drf_yasg',
+    'django_extensions',
 ]
 
 MIDDLEWARE = [
